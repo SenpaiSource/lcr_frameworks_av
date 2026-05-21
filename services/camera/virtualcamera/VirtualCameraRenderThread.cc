@@ -143,6 +143,10 @@ VirtualCameraRenderThread::VirtualCameraRenderThread(
       mReportedSensorSize(reportedSensorSize),
       mInputSurfaceIndex(inputSurfaceIndex),
       mSessionContext(sessionContext),
+      mLastAcquisitionTimestampNanoseconds(
+          std::chrono::duration_cast<std::chrono::nanoseconds>(
+              std::chrono::steady_clock::now().time_since_epoch())
+              .count()),
       mInputSurfaceFuture(mInputSurfacePromise.get_future()) {
   ALOGV("Creation of VirtualCameraRenderThread with inputSurfaceSize: %dx%d",
         inputSurfaceSize.width, inputSurfaceSize.height);
