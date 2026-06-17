@@ -37,6 +37,8 @@
 #include "StagefrightRecorder.h"
 
 #include <algorithm>
+#include <mutex>
+#include <unordered_map>
 
 #include <android-base/properties.h>
 #include <android/hardware/ICamera.h>
@@ -92,6 +94,11 @@
 #include <com_android_media_editing_flags.h>
 
 namespace android {
+
+namespace {
+std::mutex gOplusUserDataMutex;
+std::unordered_map<const StagefrightRecorder*, AString> gOplusUserDataMap;
+}  // namespace
 
 static const float kTypicalDisplayRefreshingRate = 60.f;
 // display refresh rate drops on battery saver
@@ -188,6 +195,11 @@ StagefrightRecorder::~StagefrightRecorder() {
     // log the current record, provided it has some information worth recording
     // NB: this also reclaims & clears mMetricsItem.
     flushAndResetMetrics(false);
+
+    {
+        std::lock_guard<std::mutex> lock(gOplusUserDataMutex);
+        gOplusUserDataMap.erase(this);
+    }
 }
 
 void StagefrightRecorder::updateMetrics() {
@@ -1200,6 +1212,11 @@ status_t StagefrightRecorder::setParameter(
         }
     } else if (key == "log-session-id") {
         return setLogSessionId(value);
+    } else if (key == "OplusUserData") {
+        // [PATCH OPLUSHDR] Record and pass parameter to Muxer
+        std::lock_guard<std::mutex> lock(gOplusUserDataMutex);
+        gOplusUserDataMap[this] = value.c_str();
+        return OK;
     } else if (key == "set-title") {
         return OK;
     } else {
@@ -2346,7 +2363,7 @@ status_t StagefrightRecorder::setupVideoEncoder(
     sp<MediaCodecSource> encoder = MediaCodecSource::Create(
             mLooper, format, cameraSource, mPersistentSurface, flags);
     if (encoder == NULL) {
-        ALOGE("Failed to create video encoder");
+        ALOGE("[PATCH OPLUS] FATAL: Failed to create video encoder!");
         // When the encoder fails to be created, we need
         // release the camera source due to the camera's lock
         // and unlock mechanism.
@@ -2542,6 +2559,15 @@ void StagefrightRecorder::setupMPEG4orWEBMMetaData(sp<MetaData> *meta) {
     if (mOutputFormat == OUTPUT_FORMAT_MPEG_4 || mOutputFormat == OUTPUT_FORMAT_THREE_GPP) {
         (*meta)->setInt32(kKeyEmptyTrackMalFormed, true);
         (*meta)->setInt32(kKey4BitTrackIds, true);
+    }
+
+    // [PATCH OPLUSHDR] Pass metadata to MPEG4Writer
+    {
+        std::lock_guard<std::mutex> lock(gOplusUserDataMutex);
+        auto it = gOplusUserDataMap.find(this);
+        if (it != gOplusUserDataMap.end() && !it->second.empty()) {
+            (*meta)->setCString(kKeyOplusUserData, it->second.c_str());
+        }
     }
 }
 
