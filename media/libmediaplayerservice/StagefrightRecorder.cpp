@@ -37,6 +37,8 @@
 #include "StagefrightRecorder.h"
 
 #include <algorithm>
+#include <mutex>
+#include <unordered_map>
 
 #include <android-base/properties.h>
 #include <android/hardware/ICamera.h>
@@ -92,6 +94,11 @@
 #include <com_android_media_editing_flags.h>
 
 namespace android {
+
+namespace {
+std::mutex gOplusUserDataMutex;
+std::unordered_map<const StagefrightRecorder*, AString> gOplusUserDataMap;
+}  // namespace
 
 static const float kTypicalDisplayRefreshingRate = 60.f;
 // display refresh rate drops on battery saver
@@ -188,6 +195,11 @@ StagefrightRecorder::~StagefrightRecorder() {
     // log the current record, provided it has some information worth recording
     // NB: this also reclaims & clears mMetricsItem.
     flushAndResetMetrics(false);
+
+    {
+        std::lock_guard<std::mutex> lock(gOplusUserDataMutex);
+        gOplusUserDataMap.erase(this);
+    }
 }
 
 void StagefrightRecorder::updateMetrics() {
@@ -1202,7 +1214,8 @@ status_t StagefrightRecorder::setParameter(
         return setLogSessionId(value);
     } else if (key == "OplusUserData") {
         // [PATCH OPLUSHDR] Record and pass parameter to Muxer
-        mOplusUserData = value.c_str();
+        std::lock_guard<std::mutex> lock(gOplusUserDataMutex);
+        gOplusUserDataMap[this] = value.c_str();
         return OK;
     } else if (key == "set-title") {
         return OK;
@@ -2549,8 +2562,12 @@ void StagefrightRecorder::setupMPEG4orWEBMMetaData(sp<MetaData> *meta) {
     }
 
     // [PATCH OPLUSHDR] Pass metadata to MPEG4Writer
-    if (!mOplusUserData.empty()) {
-        (*meta)->setCString(kKeyOplusUserData, mOplusUserData.c_str());
+    {
+        std::lock_guard<std::mutex> lock(gOplusUserDataMutex);
+        auto it = gOplusUserDataMap.find(this);
+        if (it != gOplusUserDataMap.end() && !it->second.empty()) {
+            (*meta)->setCString(kKeyOplusUserData, it->second.c_str());
+        }
     }
 }
 
